@@ -4,6 +4,7 @@ import {
   chunkKey,
   hash,
   terrainAt,
+  WORLD_SIZE,
   type Tile,
   type WorldState,
 } from '@mars/simulation';
@@ -185,5 +186,51 @@ export function Terrain({
         />
       ))}
     </group>
+  );
+}
+
+export function ConstructionGrid({
+  center,
+  landing,
+  seed,
+}: {
+  center: Tile;
+  landing: Tile;
+  seed: number;
+}) {
+  const vertices = useMemo(() => {
+    const positions: number[] = [];
+    const point = (x: number, z: number) =>
+      positions.push(x, elevation(seed, x, z, landing) + 0.035, z);
+    for (
+      let z = Math.max(0, center.y - 8);
+      z <= Math.min(WORLD_SIZE - 1, center.y + 8);
+      z++
+    ) {
+      for (
+        let x = Math.max(0, center.x - 8);
+        x <= Math.min(WORLD_SIZE - 1, center.x + 8);
+        x++
+      ) {
+        point(x - 0.5, z - 0.5);
+        point(x + 0.5, z - 0.5);
+        point(x - 0.5, z - 0.5);
+        point(x - 0.5, z + 0.5);
+      }
+    }
+    return new Float32Array(positions);
+  }, [center.x, center.y, landing, seed]);
+  return (
+    <lineSegments>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[vertices, 3]} />
+      </bufferGeometry>
+      <lineBasicMaterial
+        color="#d1b28f"
+        opacity={0.38}
+        transparent
+        depthWrite={false}
+      />
+    </lineSegments>
   );
 }

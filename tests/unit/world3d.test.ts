@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 import {
+  buildingAt,
+  construct,
   deployColony,
+  footprintDimensions,
+  loadSave,
+  runtimeCatalogue,
   newGame,
   segmentId,
   type Segment,
@@ -98,4 +103,29 @@ it('draws a live utility edge only between usable same-channel cardinal neighbor
   expect(edges).toHaveLength(2);
   expect(edges.every((edge) => edge.type === 'power')).toBe(true);
   expect(result.some((link) => link.color === 0xde6b4e)).toBe(true);
+});
+
+it('rotates a rectangular battery footprint and preserves it in a normal save', () => {
+  const state = deployColony(newGame(1));
+  const dimensions = runtimeCatalogue(state).buildings.battery;
+  const site = Array.from({ length: 400 }, (_, i) => ({
+    x: state.landingZone.x + (i % 20) - 10,
+    y: state.landingZone.y + Math.floor(i / 20) - 10,
+    quarterTurns: 1 as const,
+  })).find((tile) => placement3D(state, 'battery', tile).valid);
+  expect(site).toBeDefined();
+  const updated = construct(state, 'battery', site!);
+  const loaded = loadSave(JSON.parse(JSON.stringify(updated)));
+  const battery = loaded.buildings.at(-1)!;
+  expect(battery.quarterTurns).toBe(1);
+  expect(footprintDimensions(battery, loaded)).toEqual({
+    width: dimensions.height,
+    height: dimensions.width,
+  });
+  expect(
+    buildingAt(loaded, {
+      x: battery.x + dimensions.height - 1,
+      y: battery.y + dimensions.width - 1,
+    })?.id,
+  ).toBe(battery.id);
 });

@@ -140,3 +140,65 @@ export async function prepareArtwork(
     );
   return output;
 }
+
+// Allow only self-contained models. A published GLTF must never fetch a
+// resource from an uploader-controlled server or a private API route.
+export function prepareModel(
+  data: string,
+  limits: ArtworkUploadLimits,
+  animationOnly = false,
+) {
+  if (data.length > 4 * Math.ceil(limits.inputBytes / 3))
+    throw oversizedInput(limits);
+  const invalid = () =>
+    new AdminError(
+      422,
+      'Upload a self-contained glTF 2.0 model or Blender GLB.',
+    );
+  if (data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data))
+    throw invalid();
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.length > limits.inputBytes) throw oversizedInput(limits);
+  const binary = bytes.toString('ascii', 0, 4) === 'glTF';
+  let document = bytes;
+  if (binary) {
+    if (
+      bytes.length < 20 ||
+      bytes.readUInt32LE(4) !== 2 ||
+      bytes.readUInt32LE(8) !== bytes.length ||
+      bytes.toString('ascii', 16, 20) !== 'JSON'
+    )
+      throw invalid();
+    const length = bytes.readUInt32LE(12);
+    if (length > bytes.length - 20 || length % 4 !== 0) throw invalid();
+    document = bytes.subarray(20, 20 + length);
+  }
+  try {
+    const model = JSON.parse(document.toString('utf8'));
+    if (
+      model.asset?.version !== '2.0' ||
+      !Array.isArray(model.scenes) ||
+      model.scenes.length === 0 ||
+      (animationOnly
+        ? !Array.isArray(model.animations) || model.animations.length === 0
+        : !Array.isArray(model.meshes) || model.meshes.length === 0) ||
+      [...(model.buffers ?? []), ...(model.images ?? [])].some(
+        ({ uri }) =>
+          uri !== undefined &&
+          (typeof uri !== 'string' ||
+            !/^data:(?:application\/(?:octet-stream|gltf-buffer)|image\/(?:png|jpeg|webp));base64,[A-Za-z0-9+/]+={0,2}$/.test(
+              uri,
+            )),
+      )
+    )
+      throw invalid();
+  } catch {
+    throw invalid();
+  }
+  return {
+    bytes,
+    mime: binary ? 'model/gltf-binary' : 'model/gltf+json',
+    width: 0,
+    height: 0,
+  };
+}

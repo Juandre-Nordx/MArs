@@ -29,10 +29,10 @@ import {
   construct,
   deployColony,
   loadSave,
-  placement,
   resourceKeys,
   setSpeed,
   SOL_TICKS,
+  type BuildingSite,
   type BuildingType,
   type Category,
   type ClockState,
@@ -42,7 +42,7 @@ import {
 import { NetworkInspector } from './NetworkInspector';
 import { ResidentsPanel } from './ResidentsPanel';
 import { ColonistInspector } from './ColonistInspector';
-import { World, type WorldProps } from './World';
+import type { WorldProps } from './world3d/World3D';
 import { placement3D } from './world3d/terrain';
 import { WorldNavigator } from './WorldNavigator';
 import './style.css';
@@ -99,6 +99,8 @@ function App() {
   const [focus, setFocus] = useState<Tile | null>(null);
   const [mission, setMission] = useState(0);
   const [construction, setConstruction] = useState<BuildingType | null>(null);
+  const [quarterTurns, setQuarterTurns] =
+    useState<NonNullable<BuildingSite['quarterTurns']>>(0);
   const constructionRef = useRef(construction);
   constructionRef.current = construction;
   const [category, setCategory] = useState<Category | 'Infrastructure' | null>(
@@ -121,13 +123,14 @@ function App() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [storageOpen, setStorageOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [threeD, setThreeD] = useState(false);
+  const [rendererFailed, setRendererFailed] = useState(false);
   const [lowGraphics, setLowGraphics] = useState(false);
+  const [renderDistance, setRenderDistance] = useState('auto');
+  const [shadowQuality, setShadowQuality] = useState('auto');
+  const [showGrid, setShowGrid] = useState(false);
   const fallback = useCallback(() => {
-    setThreeD(false);
-    setMessage('3D needs WebGL 2. The isometric map is active.');
+    setRendererFailed(true);
   }, []);
-  const validatePlacement = threeD ? placement3D : placement;
   const publish = useCallback((state: ColonyState, reset = false) => {
     clock.current = {
       colony: state,
@@ -142,11 +145,10 @@ function App() {
       const type = constructionRef.current;
       if (state && type) {
         try {
-          if (threeD) {
-            const check = placement3D(state, type, value);
-            if (!check.valid) throw new Error(check.reason);
-          }
-          publish(construct(state, type, value));
+          const site = quarterTurns ? { ...value, quarterTurns } : value;
+          const check = placement3D(state, type, site);
+          if (!check.valid) throw new Error(check.reason);
+          publish(construct(state, type, site));
           setConstruction(null);
           setMessage('Construction complete — costs deducted');
         } catch (error) {
@@ -158,12 +160,18 @@ function App() {
       setSelectedResidentId(null);
       setTile(value);
     },
-    [publish, threeD],
+    [publish, quarterTurns],
   );
   const touchdown = useCallback(() => {
     const state = clock.current?.colony;
     if (state) publish(deployColony(state), true);
   }, [publish]);
+  const landing = colony?.phase === 'landing';
+  useEffect(() => {
+    if (!landing) return;
+    const timer = window.setTimeout(touchdown, 4500);
+    return () => window.clearTimeout(timer);
+  }, [landing, mission, touchdown]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       const now = performance.now();
@@ -277,7 +285,7 @@ function App() {
   const warnings = colony ? alerts(colony) : [];
   const preview =
     colony && construction && hover
-      ? validatePlacement(colony, construction, hover)
+      ? placement3D(colony, construction, { ...hover, quarterTurns })
       : null;
   const infrastructurePreview =
     colony && infrastructureTool && draft.length
@@ -329,9 +337,9 @@ function App() {
     selected: tile,
     hovered: hover,
     construction,
+    quarterTurns,
     onSelect: select,
     onHover: setHover,
-    onTouchdown: touchdown,
   };
   return (
     <main className="game-shell">
@@ -497,7 +505,14 @@ function App() {
               {inspectorOpen ? 'Hide inspector' : 'Show inspector'}
             </button>
           </div>
-          {threeD ? (
+          {rendererFailed ? (
+            <div className="world" role="alert">
+              <p>The 3D map needs a working WebGL 2 context.</p>
+              <button onClick={() => setRendererFailed(false)}>
+                Retry 3D map
+              </button>
+            </div>
+          ) : (
             <Suspense
               fallback={
                 <p className="map-loading" role="status">
@@ -508,43 +523,70 @@ function App() {
               <World3D
                 {...worldProps}
                 low={lowGraphics}
+                radius={
+                  renderDistance === 'near'
+                    ? 2
+                    : renderDistance === 'far'
+                      ? 4
+                      : lowGraphics
+                        ? 2
+                        : 3
+                }
+                shadows={
+                  shadowQuality === 'high' ||
+                  (shadowQuality === 'auto' && !lowGraphics)
+                }
+                grid={showGrid}
                 onFallback={fallback}
               />
             </Suspense>
-          ) : (
-            <World {...worldProps} />
           )}
           <div className="map-renderer-controls">
             <label>
-              Map view
+              Graphics
               <select
-                aria-label="Map view"
-                value={threeD ? '3d' : '2d'}
-                onChange={(event) => {
-                  cancelPlacement();
-                  setHover(null);
-                  setThreeD(event.target.value === '3d');
-                }}
+                aria-label="Graphics"
+                value={lowGraphics ? 'low' : 'balanced'}
+                onChange={(event) =>
+                  setLowGraphics(event.target.value === 'low')
+                }
               >
-                <option value="2d">Isometric</option>
-                <option value="3d">3D preview</option>
+                <option value="balanced">Balanced</option>
+                <option value="low">Low</option>
               </select>
             </label>
-            {threeD && (
-              <label>
-                Graphics
-                <select
-                  aria-label="Graphics"
-                  value={lowGraphics ? 'low' : 'balanced'}
-                  onChange={(event) =>
-                    setLowGraphics(event.target.value === 'low')
-                  }
-                >
-                  <option value="balanced">Balanced</option>
-                  <option value="low">Low</option>
-                </select>
-              </label>
-            )}
+            <label>
+              Distance
+              <select
+                aria-label="Render distance"
+                value={renderDistance}
+                onChange={(event) => setRenderDistance(event.target.value)}
+              >
+                <option value="auto">Auto</option>
+                <option value="near">Near</option>
+                <option value="far">Far</option>
+              </select>
+            </label>
+            <label>
+              Shadows
+              <select
+                aria-label="Shadows"
+                value={shadowQuality}
+                onChange={(event) => setShadowQuality(event.target.value)}
+              >
+                <option value="auto">Auto</option>
+                <option value="high">On</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={showGrid}
+                onChange={(event) => setShowGrid(event.target.checked)}
+              />
+              Grid
+            </label>
           </div>
           <div className="map-caption">
             <span className="eyebrow">
@@ -553,9 +595,8 @@ function App() {
                 : 'ARCADIA PLANITIA / SURFACE VIEW'}
             </span>
             <p>
-              {threeD
-                ? 'Drag or WASD to pan · Right drag to rotate and tilt · Scroll to zoom'
-                : 'Drag to pan · Scroll to zoom · Click to select'}
+              WASD to move · Q/E to rotate · Middle drag to tilt · Scroll to
+              zoom · Home returns to the colony
             </p>
           </div>
           {colony && building && (
@@ -624,6 +665,15 @@ function App() {
                   {buildingDefinitions[construction].cost.credits} credits · Esc
                   to cancel
                 </small>
+                <button
+                  onClick={() =>
+                    setQuarterTurns((angle) =>
+                      angle === 3 ? 0 : ((angle + 1) as 1 | 2 | 3),
+                    )
+                  }
+                >
+                  Rotate building ({quarterTurns * 90}°)
+                </button>
                 <button onClick={cancelPlacement}>Cancel placement</button>
               </div>
             )}
@@ -684,6 +734,7 @@ function App() {
                         onClick={() => {
                           setInfrastructureTool(null);
                           setDraft([]);
+                          setQuarterTurns(0);
                           setConstruction(type);
                           setCategory(null);
                         }}

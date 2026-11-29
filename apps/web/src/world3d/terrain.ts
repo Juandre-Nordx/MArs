@@ -4,6 +4,7 @@ import {
   hash,
   placement,
   WORLD_SIZE,
+  type BuildingSite,
   type BuildingType,
   type ColonyState,
   type Tile,
@@ -127,7 +128,7 @@ export function foundationRange(
 export function placement3D(
   state: ColonyState,
   type: BuildingType,
-  tile: Tile,
+  tile: BuildingSite,
 ) {
   const check = placement(state, type, tile);
   if (!check.valid) return check;
