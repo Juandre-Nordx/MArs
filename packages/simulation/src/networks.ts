@@ -58,11 +58,11 @@ export const storesSchema = z
   })
   .strict();
 export const emptyStores = () => ({ water: 0, oxygen: 0, energy: 0 });
-export type NetworkBuilding = {
+export type BuildingSite = Tile & { quarterTurns?: 0 | 1 | 2 | 3 };
+type FootprintSite = BuildingSite & { type: BuildingType };
+export type NetworkBuilding = BuildingSite & {
   id: string;
   type: BuildingType;
-  x: number;
-  y: number;
   enabled: boolean;
   health: number;
   stores: z.infer<typeof storesSchema>;
@@ -100,23 +100,46 @@ export const adjacent = (tile: Tile): Tile[] => [
   { x: tile.x, y: tile.y + 1 },
   { x: tile.x - 1, y: tile.y },
 ];
+export function footprintDimensions(
+  building: FootprintSite,
+  state?: CatalogueContext,
+) {
+  const { width, height } = runtimeCatalogue(state).buildings[building.type];
+  return building.quarterTurns === 1 || building.quarterTurns === 3
+    ? { width: height, height: width }
+    : { width, height };
+}
 export function cells(
-  building: Pick<NetworkBuilding, 'type' | 'x' | 'y'>,
+  building: FootprintSite,
   state?: CatalogueContext,
 ): Tile[] {
-  const d = runtimeCatalogue(state).buildings[building.type];
-  return Array.from({ length: d.width * d.height }, (_, i) => ({
-    x: building.x + (i % d.width),
-    y: building.y + Math.floor(i / d.width),
+  const { width, height } = footprintDimensions(building, state);
+  return Array.from({ length: width * height }, (_, i) => ({
+    x: building.x + (i % width),
+    y: building.y + Math.floor(i / width),
   }));
 }
 export function port(
   building: NetworkBuilding,
   type: InfrastructureType,
+  state?: CatalogueContext,
 ): Tile | null {
-  if (type === 'road') return { x: building.x, y: building.y - 1 };
-  const offset = buildingDefinitions[building.type].ports[type];
-  return offset ? { x: building.x + offset.x, y: building.y + offset.y } : null;
+  const offset =
+    type === 'road'
+      ? { x: 0, y: -1 }
+      : buildingDefinitions[building.type].ports[type];
+  if (!offset) return null;
+  const { width, height } = runtimeCatalogue(state).buildings[building.type];
+  const x = offset.x;
+  const y = offset.y;
+  const rotations = [
+    [x, y],
+    [height - 1 - y, x],
+    [width - 1 - x, height - 1 - y],
+    [y, width - 1 - x],
+  ] as const;
+  const [dx, dy] = rotations[building.quarterTurns ?? 0];
+  return { x: building.x + dx, y: building.y + dy };
 }
 // Utilities and roads attach to compatible cardinal footprint edges.
 export function connectionTiles(

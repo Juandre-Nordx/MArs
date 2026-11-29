@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { detailedTransparentPng } from '../helpers/artwork.js';
+import { detailedTransparentPng, triangleGlb } from '../helpers/artwork.js';
 import { databaseClient } from '../../apps/api/src/database.js';
 import {
   hashPassword,
@@ -43,7 +43,7 @@ test.describe('administration with PostgreSQL', () => {
     await db?.catalogueState.updateMany({ data: { currentVersion: null } });
     await db?.$disconnect();
   });
-  test('login, planned resources, building/recipe edits, three art slots, validation and publication', async ({
+  test('login, planned resources, building/recipe edits, icons and building models, validation and publication', async ({
     page,
   }, testInfo) => {
     const errors: string[] = [];
@@ -249,67 +249,29 @@ test.describe('administration with PostgreSQL', () => {
       .getAttribute('src'))!
       .split('/')
       .at(-1);
-    await page.getByLabel('Upload isometric sprite').setInputFiles({
-      name: 'sprite.webp',
-      mimeType: 'image/webp',
-      buffer: await sharp(png).webp().toBuffer(),
-    });
-    await expect(
-      page
-        .getByRole('group', { name: 'Isometric sprite', exact: true })
-        .getByRole('status'),
-    ).toContainText('Uploaded');
-    await expect(
-      page.getByAltText('Aligned isometric preview'),
-    ).toHaveAttribute('src', /\/api\/admin\/assets\//);
-    await page.getByLabel('Sprite scale', { exact: true }).fill('0.9');
-    await page
-      .getByAltText('Aligned isometric preview')
-      .scrollIntoViewIfNeeded();
-    await page.screenshot({ path: 'test-results/admin-dashboard.png' });
-    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-    await expect(
-      page.getByRole('status').filter({ hasText: 'Draft saved' }),
-    ).toBeVisible();
-    await page.getByLabel('Search catalogue').fill('survey-station');
-    await page.locator('tbody tr').first().getByRole('button').click();
-    const industrySprite = page.getByRole('group', {
-      name: 'Isometric sprite',
+    const modelFile = {
+      name: 'building.glb',
+      mimeType: 'model/gltf-binary',
+      buffer: triangleGlb(),
+    };
+    const modelInput = page.getByLabel('Upload building model');
+    const modelGroup = page.getByRole('group', {
+      name: 'Building model',
       exact: true,
     });
-    const industryInput = industrySprite.getByLabel('Upload isometric sprite');
-    const industryPreview = industrySprite.getByAltText(
-      'Isometric sprite preview',
-    );
-    const initialSprite = await industryPreview.getAttribute('src');
-    await industryInput.setInputFiles({
-      name: 'broken.webp',
-      mimeType: 'image/webp',
-      buffer: Buffer.from('bad'),
+    await modelInput.setInputFiles({
+      ...modelFile,
+      buffer: Buffer.from('invalid'),
     });
-    await expect(industrySprite.getByRole('alert')).toContainText(
-      'Unsupported format',
+    await expect(modelGroup.getByRole('alert')).toContainText('self-contained');
+    await modelInput.setInputFiles(modelFile);
+    await expect(modelGroup.getByRole('status')).toContainText(
+      'Model uploaded',
     );
-    await expect(industryPreview).toHaveAttribute('src', initialSprite!);
-    await expect(industryInput).toHaveAccessibleDescription(
-      /Processed PNG limit 8 MiB/,
-    );
-    await industryInput.setInputFiles(file);
-    await expect(industrySprite.getByRole('status')).toContainText('1280×1280');
-    await expect
-      .poll(() =>
-        industryPreview.evaluate(
-          (image: HTMLImageElement) => image.naturalWidth,
-        ),
-      )
-      .toBe(1280);
-    const industryReference = (await industryPreview.getAttribute('src'))!
-      .split('/')
-      .at(-1);
-    await industrySprite.scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: testInfo.outputPath('industry-sprite-success.png'),
-    });
+    await expect(
+      page.getByLabel('Interactive model preview').locator('canvas'),
+    ).toBeVisible();
+    await page.getByLabel('Model scale', { exact: true }).fill('0.9');
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();
     await expect(
       page.getByRole('status').filter({ hasText: 'Draft saved' }),
@@ -318,44 +280,11 @@ test.describe('administration with PostgreSQL', () => {
     await page.locator('tbody tr').first().getByRole('button').click();
     await page.getByLabel('Footprint width', { exact: true }).fill('4');
     await page.getByLabel('Footprint height', { exact: true }).fill('3');
-    const batteryArt = await sharp(
-      Buffer.from(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="224" height="169" viewBox="0 0 224 169">' +
-          '<path fill="#414c54" d="M0 65L96 8l128 76-96 57z"/>' +
-          '<path fill="#364853" d="M0 65l128 76v28L0 93z"/>' +
-          '<path fill="#58717a" d="M128 141l96-57v28l-96 57z"/>' +
-          '<path fill="#76ccb5" d="m15 78 40 24v9L15 87zm55 33 40 24v9l-40-24z"/>' +
-          '</svg>',
-      ),
-    )
-      .png()
-      .toBuffer();
-    await page.getByLabel('Upload isometric sprite').setInputFiles({
-      name: 'battery.png',
-      mimeType: 'image/png',
-      buffer: batteryArt,
-    });
-    await expect(
-      page
-        .getByRole('group', { name: 'Isometric sprite', exact: true })
-        .getByRole('status'),
-    ).toContainText('Uploaded');
-    const alignment = page.getByLabel('Sprite alignment', { exact: true });
-    const anchorDot = page.locator('.admin-sprite-preview circle');
-    await expect(alignment).toHaveValue('footprint-front');
-    await alignment.selectOption('tile-center');
-    await expect(anchorDot).toHaveAttribute('cy', '0');
-    await alignment.selectOption('footprint-front');
-    await expect(anchorDot).toHaveAttribute('cx', '32');
-    await expect(anchorDot).toHaveAttribute('cy', '114');
-    await page.getByLabel('Anchor X', { exact: true }).fill(String(128 / 224));
-    await expect(page.locator('.admin-sprite-preview polygon')).toHaveCount(12);
-    await page
-      .getByAltText('Aligned isometric preview')
-      .scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: testInfo.outputPath('battery-alignment-preview.png'),
-    });
+    await modelInput.setInputFiles(modelFile);
+    await expect(modelGroup.getByRole('status')).toContainText(
+      'Model uploaded',
+    );
+    await page.getByLabel('Model rotation Y', { exact: true }).fill('45');
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();
     await expect(
       page.getByRole('status').filter({ hasText: 'Draft saved' }),
@@ -470,7 +399,7 @@ test.describe('administration with PostgreSQL', () => {
     expect(publishedBattery).toMatchObject({
       width: 4,
       height: 3,
-      spriteAlignment: 'footprint-front',
+      model: { rotation: [0, 45, 0] },
     });
     expect(
       snapshot.document.resources.find(
@@ -488,37 +417,32 @@ test.describe('administration with PostgreSQL', () => {
     expect(housing).toMatchObject({
       width: 1,
       height: 1,
-      scale: 0.9,
+      model: { scale: 0.9 },
       icon: buildingIcon,
     });
-    expect(
-      snapshot.document.buildings.find(
-        (b: { id: string }) => b.id === 'survey-station',
-      ).sprite,
-    ).toBe(industryReference);
-    const publishedSprite = await page.request.get(
-      `/api/catalogue-assets/${industryReference}`,
+    const publishedModel = await page.request.get(
+      `/api/catalogue-assets/${housing.model.asset}`,
     );
-    expect(publishedSprite.ok()).toBe(true);
-    expect((await publishedSprite.body()).length).toBeGreaterThan(
-      2 * 1024 * 1024,
-    );
-    expect(
-      (await page.request.get(`/api/catalogue-assets/${housing.sprite}`)).ok(),
-    ).toBe(true);
+    expect(publishedModel.ok()).toBe(true);
+    expect(publishedModel.headers()['content-type']).toBe('model/gltf-binary');
+    expect(await publishedModel.body()).toEqual(modelFile.buffer);
     await page.goto('/');
     await page.locator('.catalogue-options summary').click();
     await page.getByLabel('New colony catalogue').selectOption(snapshot.id);
-    const loadedBatterySprite = page.waitForResponse(
+    const loadedBatteryModel = page.waitForResponse(
       (res) =>
         res
           .url()
-          .endsWith(`/api/catalogue-assets/${publishedBattery.sprite}`) &&
+          .endsWith(`/api/catalogue-assets/${publishedBattery.model.asset}`) &&
         res.ok(),
     );
     await page.getByRole('button', { name: 'New game', exact: true }).click();
     await page.getByRole('button', { name: 'Skip landing' }).click();
-    await loadedBatterySprite;
+    await loadedBatteryModel;
+    await expect(page.getByLabel('Interactive 3D colony map')).toHaveAttribute(
+      'data-loaded-models',
+      /^[1-9]/,
+    );
     await expect(page.locator('canvas')).toBeVisible();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();

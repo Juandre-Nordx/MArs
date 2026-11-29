@@ -18,14 +18,18 @@ import {
   runtimeCatalogue,
   tileKey,
   WORLD_SIZE,
+  type BuildingSite,
+  type BuildingType,
+  type ColonyState,
+  type InfrastructureType,
   type Tile,
 } from '@mars/simulation';
 import { Group, MOUSE, Raycaster, Vector2, Vector3, Object3D } from 'three';
-import type { WorldProps } from '../World';
 import { BuildingRenderer, ProceduralBuilding, TileMarker } from './Buildings';
 import { Infrastructure } from './Infrastructure';
 import { infrastructureLinks } from './infrastructure';
-import { Terrain } from './Terrain';
+import { ConstructionGrid, Terrain } from './Terrain';
+import { Dust } from './Dust';
 import { surfaceAt, terrainWindow, worldTile } from './terrain';
 import { Units } from './Units';
 
@@ -34,17 +38,36 @@ const cameraOffset = new Vector3(11, 14, 15);
 const vertical = new Vector3(0, 1, 0);
 const clamp = (value: number, max: number) => Math.max(0, Math.min(max, value));
 
-type Props = WorldProps & { low: boolean; onFallback: () => void };
+export type WorldProps = {
+  colony: ColonyState | null;
+  mission: number;
+  focus: Tile | null;
+  selected: Tile | null;
+  hovered: Tile | null;
+  construction: BuildingType | null;
+  quarterTurns: NonNullable<BuildingSite['quarterTurns']>;
+  view: InfrastructureType | 'normal' | 'geology';
+  infrastructureTool: { type: InfrastructureType; demolish: boolean } | null;
+  draft: Tile[];
+  routeValid: boolean;
+  buildingPreviewValid: boolean;
+  onRoute: (tiles: Tile[]) => void;
+  onCancel: () => void;
+  selectedResidentId: string | null;
+  onResidentSelect: (id: string) => void;
+  onSelect: (tile: Tile) => void;
+  onHover: (tile: Tile | null) => void;
+};
 
-function Descent({
-  landing,
-  seed,
-  onTouchdown,
-}: {
-  landing: Tile;
-  seed: number;
-  onTouchdown: () => void;
-}) {
+type Props = WorldProps & {
+  low: boolean;
+  radius: number;
+  shadows: boolean;
+  grid: boolean;
+  onFallback: () => void;
+};
+
+function Descent({ landing, seed }: { landing: Tile; seed: number }) {
   const ship = useRef<Group>(null);
   const elapsed = useRef(0);
   useFrame((_, delta) => {
@@ -53,7 +76,6 @@ function Descent({
     const progress = elapsed.current / 4.5;
     ship.current.position.y =
       surfaceAt(seed, landing.x, landing.y, landing) + (1 - progress) ** 2 * 14;
-    if (progress === 1) onTouchdown();
   });
   return (
     <group ref={ship} position={[landing.x, 14, landing.y]}>
@@ -69,6 +91,7 @@ function Scene(props: Props) {
     mission,
     focus,
     construction,
+    quarterTurns,
     selected,
     hovered,
     view,
@@ -88,7 +111,7 @@ function Scene(props: Props) {
   const [focusTarget, setFocusTarget] = useState<Tile | null>(null);
   const chunkX = Math.floor(windowCenter.x / CHUNK_SIZE);
   const chunkZ = Math.floor(windowCenter.y / CHUNK_SIZE);
-  const radius = low ? 2 : 3;
+  const radius = props.radius;
   const chunks = useMemo(
     () => terrainWindow(chunkX * CHUNK_SIZE, chunkZ * CHUNK_SIZE, radius),
     [chunkX, chunkZ, radius],
@@ -111,6 +134,16 @@ function Scene(props: Props) {
   const lastTile = useRef<Tile | null>(null);
   const diagnosticsAt = useRef(0);
   const definitions = runtimeCatalogue(colony ?? undefined).buildings;
+  const modelSettings = useMemo(
+    () =>
+      new Map(
+        colony?.catalogue.document.buildings.map(({ id, model }) => [
+          id,
+          model,
+        ]),
+      ),
+    [colony?.catalogue],
+  );
   const knownBuildings = useRef<{
     mission: number;
     active: boolean;
@@ -132,7 +165,7 @@ function Scene(props: Props) {
   const footprintTiles = !colony
     ? []
     : construction && hovered
-      ? footprint(construction, hovered, colony)
+      ? footprint(construction, { ...hovered, quarterTurns }, colony)
       : selectedBuilding
         ? footprint(selectedBuilding.type, selectedBuilding, colony)
         : selected
@@ -175,7 +208,7 @@ function Scene(props: Props) {
       target?: { resident?: string; tile?: Tile };
     } | null = null;
     let route: Tile[] | null = null;
-    function project(event: PointerEvent, pick = false) {
+    function project(event: MouseEvent, pick = false) {
       const bounds = element.getBoundingClientRect();
       ndc.set(
         ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
@@ -227,6 +260,7 @@ function Scene(props: Props) {
       );
       start = { x: event.clientX, y: event.clientY, target: result.target };
       if (state.infrastructureTool) {
+        element.setPointerCapture(event.pointerId);
         route = result.tile ? [result.tile] : [];
         state.onRoute(route);
       }
@@ -241,6 +275,10 @@ function Scene(props: Props) {
       if (!state.construction && !state.infrastructureTool) return;
       const { tile } = project(event);
       hover(tile);
+      appendRoute(tile);
+    }
+    function appendRoute(tile: Tile | null) {
+      const state = latest.current;
       if (
         !route ||
         !tile ||
@@ -265,6 +303,7 @@ function Scene(props: Props) {
       start = null;
       const state = latest.current;
       if (route) {
+        appendRoute(project(event).tile);
         route = null;
         return;
       }
@@ -291,6 +330,16 @@ function Scene(props: Props) {
       route = null;
       keys.current.clear();
     }
+    function focusBuilding(event: MouseEvent) {
+      const state = latest.current;
+      if (!state.colony || state.construction || state.infrastructureTool)
+        return;
+      const { target, tile } = project(event, true);
+      const hit = target?.tile ?? tile;
+      if (!hit || target?.resident) return;
+      const building = buildingAt(state.colony, hit);
+      if (building) setFocusTarget({ x: building.x, y: building.y });
+    }
     function contextMenu(event: MouseEvent) {
       event.preventDefault();
       const state = latest.current;
@@ -315,6 +364,14 @@ function Scene(props: Props) {
           event.target.closest('input, select, textarea, [contenteditable]'))
       )
         return;
+      if (key === 'home') {
+        const colony = latest.current.colony;
+        if (!colony) return;
+        event.preventDefault();
+        keys.current.clear();
+        setFocusTarget(colony.landingZone);
+        return;
+      }
       if (!['w', 'a', 's', 'd', 'q', 'e'].includes(key)) return;
       event.preventDefault();
       keys.current.add(key);
@@ -333,6 +390,7 @@ function Scene(props: Props) {
     element.addEventListener('pointerup', up);
     element.addEventListener('pointerleave', leave);
     element.addEventListener('pointercancel', leave);
+    element.addEventListener('dblclick', focusBuilding);
     element.addEventListener('contextmenu', contextMenu);
     element.addEventListener('webglcontextlost', contextLost);
     window.addEventListener('keydown', keyboard);
@@ -345,6 +403,7 @@ function Scene(props: Props) {
       element.removeEventListener('pointerup', up);
       element.removeEventListener('pointerleave', leave);
       element.removeEventListener('pointercancel', leave);
+      element.removeEventListener('dblclick', focusBuilding);
       element.removeEventListener('contextmenu', contextMenu);
       element.removeEventListener('webglcontextlost', contextLost);
       window.removeEventListener('keydown', keyboard);
@@ -438,6 +497,15 @@ function Scene(props: Props) {
       canvas.dataset.triangles = String(gl.info.render.triangles);
       canvas.dataset.drawCalls = String(gl.info.render.calls);
       canvas.dataset.geometries = String(gl.info.memory.geometries);
+      let loadedModels = 0;
+      buildings.current?.traverse((object) => {
+        if (object.userData.catalogueModel) loadedModels++;
+      });
+      canvas.dataset.loadedModels = String(loadedModels);
+      canvas.dataset.visibleBuildings = String(
+        buildings.current?.children.length ?? 0,
+      );
+      canvas.dataset.infrastructureLinks = String(links.length);
     }
   });
 
@@ -456,7 +524,7 @@ function Scene(props: Props) {
   return (
     <>
       <color attach="background" args={['#a77b67']} />
-      <fog attach="fog" args={['#a77b67', low ? 21 : 27, low ? 44 : 57]} />
+      <fog attach="fog" args={['#a77b67', radius * 6 + 9, radius * 13 + 18]} />
       <hemisphereLight intensity={2.15} color="#f7ded0" groundColor="#584340" />
       <primitive object={lightTarget} position={[landing.x, 0, landing.y]} />
       <directionalLight
@@ -464,7 +532,7 @@ function Scene(props: Props) {
         target={lightTarget}
         intensity={2.55}
         color="#ffcfaa"
-        castShadow={!low}
+        castShadow={props.shadows}
         shadow-mapSize={[768, 768]}
         shadow-camera-left={-18}
         shadow-camera-right={18}
@@ -482,7 +550,22 @@ function Scene(props: Props) {
         landing={landing}
         rocks={!low}
       />
-      <Infrastructure links={links} />
+      {props.grid && (
+        <ConstructionGrid
+          center={hovered ?? selected ?? windowCenter}
+          landing={landing}
+          seed={seed}
+        />
+      )}
+      {!low && active && (
+        <Dust
+          center={windowCenter}
+          elevation={surfaceAt(seed, windowCenter.x, windowCenter.y, landing)}
+          seed={seed}
+          speed={colony?.speed ?? 0}
+        />
+      )}
+      <Infrastructure links={links} speed={colony?.speed} />
       <group ref={buildings}>
         {colony?.buildings.filter(visible).map((building) => {
           const { width, height } = definitions[building.type];
@@ -495,7 +578,10 @@ function Scene(props: Props) {
               tile={building}
               seed={seed}
               landing={landing}
+              modelSettings={modelSettings.get(building.type) ?? undefined}
               status={building.status}
+              health={building.health}
+              paused={colony.speed === 0}
               operating={building.status === 'running' && colony.speed > 0}
               animate={!knownBuildings.current.ids.has(building.id)}
             />
@@ -531,47 +617,63 @@ function Scene(props: Props) {
           color={routeValid ? '#65e4ab' : '#ff5c4d'}
         />
       ))}
-      {deposition.map((tile) => (
-        <TileMarker
-          key={tile.id}
-          tile={tile}
-          seed={seed}
-          landing={landing}
-          color={tile.remainingQuantity > 0 ? '#d7bbf0' : '#a7a39e'}
-        />
+      {deposition.map((deposit) => (
+        <group key={deposit.id}>
+          <TileMarker
+            tile={deposit}
+            seed={seed}
+            landing={landing}
+            color={deposit.remainingQuantity > 0 ? '#d7bbf0' : '#a7a39e'}
+          />
+          {deposit.remainingQuantity > 0 && (
+            <mesh
+              position={[
+                deposit.x,
+                surfaceAt(seed, deposit.x, deposit.y, landing) + 0.16,
+                deposit.y,
+              ]}
+              scale={[
+                0.16,
+                deposit.classification === 'surface' ? 0.26 : 0.12,
+                0.18,
+              ]}
+            >
+              <dodecahedronGeometry args={[1, 0]} />
+              <meshStandardMaterial
+                color={deposit.resource === 'ice' ? '#8ddcf3' : '#c99491'}
+                roughness={0.48}
+              />
+            </mesh>
+          )}
+        </group>
       ))}
       {construction && hovered && type && (
         <BuildingRenderer
           type={construction}
           width={type.width}
           depth={type.height}
-          tile={hovered}
+          tile={{ ...hovered, quarterTurns }}
           seed={seed}
           landing={landing}
           tint={footColor}
         />
       )}
       {colony?.phase === 'landing' && (
-        <Descent
-          key={mission}
-          landing={landing}
-          seed={seed}
-          onTouchdown={props.onTouchdown}
-        />
+        <Descent key={mission} landing={landing} seed={seed} />
       )}
       <OrbitControls
         ref={controls}
         enableDamping
         dampingFactor={0.14}
         minDistance={3}
-        maxDistance={low ? 33 : 42}
+        maxDistance={radius * 9 + 15}
         minPolarAngle={0.14}
-        maxPolarAngle={1.31}
+        maxPolarAngle={1.52}
         screenSpacePanning={false}
         mouseButtons={{
           LEFT:
             construction || props.infrastructureTool ? undefined : MOUSE.PAN,
-          MIDDLE: MOUSE.PAN,
+          MIDDLE: MOUSE.ROTATE,
           RIGHT:
             construction || props.infrastructureTool ? undefined : MOUSE.ROTATE,
         }}
@@ -604,7 +706,7 @@ export default function World3D(props: Props) {
     <div className="world" aria-label="3D Mars terrain">
       <RendererBoundary onFallback={props.onFallback}>
         <Canvas
-          shadows={!props.low}
+          shadows={props.shadows}
           dpr={props.low ? 1 : [1, 1.5]}
           camera={{ fov: 45, near: 0.12, far: 110 }}
           gl={{ antialias: !props.low, powerPreference: 'high-performance' }}

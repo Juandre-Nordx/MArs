@@ -1,4 +1,5 @@
 import { legacyGame as newGame } from '../helpers/landing.js';
+import { canvas, cameraPosition } from '../helpers/colonyMap.js';
 import { test, expect } from '@playwright/test';
 import {
   deployColony,
@@ -33,18 +34,12 @@ test('512 world navigation keeps fog hidden and returns to the colony', async ({
   await expect(page.getByTestId('terrain-region')).toContainText(
     'Unexplored terrain',
   );
-  const world = page.getByLabel('Isometric Mars terrain');
+  const world = canvas(page);
   await expect
-    .poll(async () => Number(await world.getAttribute('data-terrain-tiles')))
-    .toBe(0);
-  await expect
-    .poll(async () => Number(await world.getAttribute('data-building-sprites')))
-    .toBe(0);
-  await expect
-    .poll(async () =>
-      Number(await world.getAttribute('data-infrastructure-sprites')),
-    )
-    .toBe(0);
+    .poll(async () => (await cameraPosition(page)).target.x)
+    .toBeCloseTo(300);
+  await expect(world).toHaveAttribute('data-visible-buildings', '0');
+  await expect(world).toHaveAttribute('data-infrastructure-links', '0');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   const saved = await page.evaluate(() =>
     JSON.parse(localStorage.getItem('mars-first-colony-save')!),
@@ -55,7 +50,9 @@ test('512 world navigation keeps fog hidden and returns to the colony', async ({
     .getByRole('button', { name: 'Return to colony', exact: true })
     .click();
   await expect
-    .poll(async () => Number(await world.getAttribute('data-terrain-tiles')))
+    .poll(async () =>
+      Number(await world.getAttribute('data-visible-buildings')),
+    )
     .toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
@@ -79,15 +76,15 @@ test('fully explored 512 world renders bounded chunks at far coordinates and pre
   await page.getByRole('button', { name: 'Load', exact: true }).click();
   await navigate(page, 500, 500);
   await expect(page.getByTestId('terrain-region')).toContainText('Region:');
-  const world = page.getByLabel('Isometric Mars terrain');
+  const world = canvas(page);
   await world.hover();
   await page.mouse.wheel(0, 4000);
-  await page.waitForTimeout(250);
-  const chunks = Number(await world.getAttribute('data-terrain-chunks')),
-    tiles = Number(await world.getAttribute('data-terrain-tiles'));
+  await expect
+    .poll(async () => (await cameraPosition(page)).target.x)
+    .toBeCloseTo(500);
+  const chunks = Number(await world.getAttribute('data-terrain-chunks'));
   expect(chunks).toBeGreaterThan(0);
-  expect(chunks).toBeLessThanOrEqual(64);
-  expect(tiles).toBeLessThanOrEqual(16384);
+  expect(chunks).toBeLessThanOrEqual(49);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'Load', exact: true }).click();
   const saved = await page.evaluate(() =>

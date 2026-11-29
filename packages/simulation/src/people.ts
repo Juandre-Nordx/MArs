@@ -177,7 +177,7 @@ export function door(
   const blocked = new Set(
     state.buildings.flatMap((b) => cells(b, state).map(tileKey)),
   );
-  const preferred = port(building, 'road');
+  const preferred = port(building, 'road', state);
   const entries = connectionTiles(building, 'road', state).filter(
     (t) => !blocked.has(tileKey(t)),
   );

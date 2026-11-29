@@ -1,48 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-import { PerspectiveCamera, Vector3 } from 'three';
+import { cameraPosition, canvas, screenPoint } from '../helpers/colonyMap.js';
 import {
   placement,
   routePreview,
   type ColonyState,
-  type Tile,
 } from '../../packages/simulation/src/index.js';
-
-const canvas = (page: Page) => page.getByLabel('Interactive 3D colony map');
-const mode = (page: Page) => page.getByLabel('Map view', { exact: true });
 
 async function save(page: Page): Promise<ColonyState> {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   return page.evaluate(() =>
     JSON.parse(localStorage.getItem('mars-first-colony-save')!),
   );
-}
-
-async function cameraPosition(page: Page) {
-  const view = await canvas(page).evaluate((element) => ({
-    position: element.dataset.cameraPosition!.split(',').map(Number),
-    target: element.dataset.cameraTarget!.split(',').map(Number),
-  }));
-  return {
-    position: new Vector3(...view.position),
-    target: new Vector3(...view.target),
-  };
-}
-
-async function screenPoint(page: Page, tile: Tile, offset = 0) {
-  const box = await canvas(page).boundingBox();
-  if (!box) throw new Error('No 3D canvas');
-  const view = await cameraPosition(page);
-  const camera = new PerspectiveCamera(45, box.width / box.height, 0.12, 110);
-  camera.position.copy(view.position);
-  camera.lookAt(view.target);
-  camera.updateMatrixWorld();
-  const point = new Vector3(tile.x, view.target.y + offset, tile.y).project(
-    camera,
-  );
-  return {
-    x: box.x + ((point.x + 1) * box.width) / 2,
-    y: box.y + ((1 - point.y) * box.height) / 2,
-  };
 }
 
 async function renderSample(page: Page) {
@@ -70,7 +38,7 @@ async function renderSample(page: Page) {
   });
 }
 
-test('3D renders the existing colony, navigates, places paid construction and preserves the same save in 2D', async ({
+test('3D renders the existing colony, navigates, places paid construction and reloads the same save in 3D', async ({
   page,
 }, info) => {
   test.setTimeout(180_000);
@@ -82,7 +50,7 @@ test('3D renders the existing colony, navigates, places paid construction and pr
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const initial = await save(page);
 
-  await mode(page).selectOption('3d');
+  await expect(page.getByLabel('Map view', { exact: true })).toHaveCount(0);
   await expect(canvas(page)).toHaveAttribute('data-terrain-chunks', '49');
   await expect
     .poll(async () => Number(await canvas(page).getAttribute('data-triangles')))
@@ -123,7 +91,7 @@ test('3D renders the existing colony, navigates, places paid construction and pr
     )
     .toBeGreaterThan(0.25);
   await page.keyboard.up('d');
-  await page.getByRole('button', { name: 'Return to colony' }).click();
+  await page.keyboard.press('Home');
   await expect
     .poll(async () =>
       Math.hypot(
@@ -138,6 +106,10 @@ test('3D renders the existing colony, navigates, places paid construction and pr
 
   await page.getByRole('button', { name: 'Housing', exact: true }).click();
   await page.getByRole('button', { name: /^Modular housing/ }).click();
+  await page.getByRole('button', { name: 'Rotate building (0°)' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Rotate building (90°)' }),
+  ).toBeVisible();
   const occupied = await screenPoint(page, initial.landingZone);
   await page.mouse.move(occupied.x, occupied.y);
   await expect(page.getByTestId('placement-status')).toContainText(
@@ -164,6 +136,7 @@ test('3D renders the existing colony, navigates, places paid construction and pr
   ).toBeVisible();
   const built = await save(page);
   expect(built.buildings).toHaveLength(initial.buildings.length + 1);
+  expect(built.buildings.at(-1)?.quarterTurns).toBe(1);
   expect(built.inventory.metal).toBe(initial.inventory.metal - 8);
   expect(built.credits).toBe(initial.credits - 5);
 
@@ -207,8 +180,6 @@ test('3D renders the existing colony, navigates, places paid construction and pr
     body: JSON.stringify({ balanced, low, far }, null, 2),
     contentType: 'application/json',
   });
-  await mode(page).selectOption('2d');
-  await expect(page.getByLabel('Isometric Mars terrain')).toBeVisible();
   const reloaded = await save(page);
   expect(reloaded.buildings).toEqual(completed.buildings);
   expect(reloaded.infrastructure).toEqual(completed.infrastructure);
@@ -218,11 +189,9 @@ test('3D renders the existing colony, navigates, places paid construction and pr
   expect(errors).toEqual([]);
 });
 
-test('a lost WebGL context returns safely to the isometric map', async ({
-  page,
-}) => {
+test('a lost WebGL context offers a retry of the 3D map', async ({ page }) => {
   await page.goto('/');
-  await mode(page).selectOption('3d');
+  await expect(page.getByLabel('Map view', { exact: true })).toHaveCount(0);
   await expect(canvas(page)).toHaveAttribute('data-terrain-chunks', '49');
   await canvas(page).evaluate((element: HTMLCanvasElement) => {
     const context = element.getContext('webgl2');
@@ -231,11 +200,9 @@ test('a lost WebGL context returns safely to the isometric map', async ({
       throw new Error('WebGL context loss extension is unavailable');
     extension.loseContext();
   });
-  await expect(mode(page)).toHaveValue('2d');
-  await expect(page.getByLabel('Isometric Mars terrain')).toBeVisible();
-  await expect(
-    page.getByText('3D needs WebGL 2. The isometric map is active.', {
-      exact: true,
-    }),
-  ).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText(
+    'The 3D map needs a working WebGL 2 context.',
+  );
+  await page.getByRole('button', { name: 'Retry 3D map' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-terrain-chunks', '49');
 });

@@ -11,6 +11,7 @@ import {
 import {
   oversizedInput,
   prepareArtwork,
+  prepareModel,
   type ArtworkUploadLimits,
 } from './artwork-upload.js';
 import {
@@ -343,19 +344,34 @@ export async function adminRoutes(app: FastifyInstance, options: AdminOptions) {
         const s = await authorise(req, true);
         const body = z
           .object({
-            slot: z.enum(['resource-icon', 'building-icon', 'building-sprite']),
+            slot: z.enum([
+              'resource-icon',
+              'building-icon',
+              'building-sprite',
+              'building-model',
+              'building-animation',
+            ]),
             data: z.string(),
           })
           .strict()
           .parse(req.body);
-        const {
-          data: bytes,
-          info: { width, height },
-        } = await prepareArtwork(
-          body.data,
-          body.slot !== 'building-sprite',
-          options.artworkLimits,
-        );
+        const { bytes, width, height, mime } =
+          body.slot === 'building-model' || body.slot === 'building-animation'
+            ? prepareModel(
+                body.data,
+                options.artworkLimits,
+                body.slot === 'building-animation',
+              )
+            : await prepareArtwork(
+                body.data,
+                body.slot !== 'building-sprite',
+                options.artworkLimits,
+              ).then(({ data, info }) => ({
+                bytes: data,
+                width: info.width,
+                height: info.height,
+                mime: 'image/png',
+              }));
 
         const id = randomUUID();
         const payload = await options.assetStorage.store(id, bytes);
@@ -365,7 +381,7 @@ export async function adminRoutes(app: FastifyInstance, options: AdminOptions) {
               data: {
                 id,
                 slot: body.slot,
-                mime: 'image/png',
+                mime,
                 width,
                 height,
                 digest: assetDigest(bytes),
@@ -398,6 +414,7 @@ export async function adminRoutes(app: FastifyInstance, options: AdminOptions) {
     );
     routes.get('/api/admin/assets/:id', async (req, reply) => {
       await authorise(req);
+      reply.header('X-Content-Type-Options', 'nosniff');
       const id = z
         .string()
         .uuid()

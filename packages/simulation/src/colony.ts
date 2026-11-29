@@ -60,6 +60,7 @@ import {
   starterInfrastructure,
   storesSchema,
   withdraw,
+  type BuildingSite,
   type InfrastructureType,
   type Segment,
   type Utility,
@@ -81,6 +82,9 @@ export const buildingSchema = z
     type: buildingTypeSchema,
     x: integer,
     y: integer,
+    quarterTurns: z
+      .union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)])
+      .optional(),
     health: z.number().min(0).max(100),
     enabled: z.boolean(),
     workers: integer,
@@ -157,10 +161,10 @@ const baseColonySchema = z
 export type ColonyState = z.infer<typeof baseColonySchema>;
 export function footprint(
   type: BuildingType,
-  position: Tile,
+  position: BuildingSite,
   state?: CatalogueContext,
 ): Tile[] {
-  return cells({ type, x: position.x, y: position.y }, state);
+  return cells({ ...position, type }, state);
 }
 export function buildingAt(
   state: ColonyState,
@@ -425,7 +429,7 @@ export const colonySchema = baseColonySchema.superRefine((state, context) => {
 function makeBuilding(
   id: string,
   type: BuildingType,
-  position: Tile,
+  position: BuildingSite,
   state?: unknown,
 ): Building {
   const buildingDefinitions = runtimeCatalogue(state).buildings;
@@ -549,7 +553,7 @@ export function deployColony(state: ColonyState): ColonyState {
 export function placement(
   state: ColonyState,
   type: BuildingType,
-  tile: Tile,
+  tile: BuildingSite,
 ): { valid: boolean; reason: string } {
   const buildingDefinitions = runtimeCatalogue(state).buildings;
   if (state.phase !== 'active')
@@ -625,7 +629,7 @@ export function placement(
 export function construct(
   state: ColonyState,
   type: BuildingType,
-  tile: Tile,
+  tile: BuildingSite,
 ): ColonyState {
   const buildingDefinitions = runtimeCatalogue(state).buildings;
   const check = placement(state, type, tile);

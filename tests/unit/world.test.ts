@@ -21,8 +21,7 @@ import {
   step,
   type ColonyState,
 } from '../../packages/simulation/src/index.js';
-import { visibleChunks } from '../../apps/web/src/viewport.js';
-import { tileToWorld } from '../../apps/web/src/iso.js';
+import { terrainWindow } from '../../apps/web/src/world3d/terrain.js';
 describe('512-tile world foundation', () => {
   it('generates repeatable chunks independent of generation order and covers all four regions', () => {
     const a = generateChunk(73, 31, 31);
@@ -191,15 +190,12 @@ describe('512-tile world foundation', () => {
       { x: 256, y: 256 },
       { x: 511, y: 511 },
     ]) {
-      const p = tileToWorld(center.x, center.y),
-        chunks = visibleChunks({
-          x: p.x - 1366 / 0.4 / 2,
-          y: p.y - 768 / 0.4 / 2,
-          width: 1366 / 0.4,
-          height: 768 / 0.4,
-        });
+      const chunks = terrainWindow(center.x, center.y, 3).map(({ x, z }) => ({
+        x,
+        y: z,
+      }));
       expect(chunks.length).toBeGreaterThan(0);
-      expect(chunks.length).toBeLessThanOrEqual(64);
+      expect(chunks.length).toBeLessThanOrEqual(49);
       expect(new Set(chunks.map((c) => chunkKey(c.x, c.y))).size).toBe(
         chunks.length,
       );

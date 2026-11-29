@@ -14,10 +14,11 @@ import {
   type CatalogueDocument,
   type ResourceEntry,
   type BuildingEntry,
+  type BuildingModelSettings,
   type RecipeEntry,
 } from '@mars/simulation';
 import { CatalogueArt } from './catalogue-art';
-import { SpritePreview } from './SpritePreview';
+import { ModelPreview } from './ModelPreview';
 import './admin.css';
 type Kind = 'resources' | 'buildings' | 'recipes';
 type Entry = ResourceEntry | BuildingEntry | RecipeEntry;
@@ -26,7 +27,7 @@ type Draft = {
   baseVersion: number | null;
   document: CatalogueDocument;
 };
-type ArtworkField = 'icon' | 'sprite';
+type ArtworkField = 'icon' | 'model' | 'lodAsset' | 'animationAsset';
 type ArtworkUpload = { id: string; width: number; height: number };
 type ArtworkFeedback =
   | { result: ArtworkUpload }
@@ -221,6 +222,7 @@ function Quantities({
   );
 }
 export default function AdminApp() {
+  const [modelClips, setModelClips] = useState<readonly string[]>([]);
   const uploadRequest = useRef<AbortController | null>(null);
   useEffect(() => () => uploadRequest.current?.abort(), []);
   const [session, setSession] = useState<Session | null>(null),
@@ -452,13 +454,25 @@ export default function AdminApp() {
       );
       if (uploadRequest.current !== controller || signal.aborted) return;
       if (activeSession !== session) setSession(activeSession);
-      if (
-        field === 'sprite' &&
+      if (field === 'model' && 'sprite' in entry)
+        change({
+          model: {
+            scale: 1,
+            offset: [0, 0, 0],
+            rotation: [0, 0, 0],
+            alignGround: true,
+            animation: '',
+            animationSpeed: 1,
+            ...entry.model,
+            asset: result.id,
+          },
+        });
+      else if (
+        (field === 'lodAsset' || field === 'animationAsset') &&
         'sprite' in entry &&
-        entry.sprite.startsWith('placeholder:') &&
-        !entry.spriteAlignment
+        entry.model
       )
-        change({ sprite: result.id, spriteAlignment: 'footprint-front' });
+        change({ model: { ...entry.model, [field]: result.id } });
       else change({ [field]: result.id });
       setArtworkFeedback((feedback) => ({ ...feedback, [field]: { result } }));
     } catch (error) {
@@ -492,27 +506,34 @@ export default function AdminApp() {
     reference: string,
     slot: string,
   ) {
+    const model = field !== 'icon';
     const artKind = slot === 'resource-icon' ? 'resource' : 'building';
     const limits = data?.artworkLimits;
     const feedback = artworkFeedback[field];
-    const helpId = `artwork-${slot}-limits`;
-    const feedbackId = `artwork-${slot}-feedback`;
+    const helpId = `artwork-${field}-limits`;
+    const feedbackId = `artwork-${field}-feedback`;
     const uploadError = feedback && 'error' in feedback ? feedback : undefined;
     return (
       <fieldset>
         <legend>{label}</legend>
-        <CatalogueArt
-          key={reference}
-          reference={reference}
-          kind={artKind}
-          admin
-          alt={`${label} preview`}
-          className="admin-art"
-        />
+        {!model && (
+          <CatalogueArt
+            key={reference}
+            reference={reference}
+            kind={artKind}
+            admin
+            alt={`${label} preview`}
+            className="admin-art"
+          />
+        )}
         <Field label={`Upload ${label.toLowerCase()}`}>
           <input
             type="file"
-            accept="image/png,image/webp"
+            accept={
+              model
+                ? '.glb,.gltf,model/gltf-binary,model/gltf+json'
+                : 'image/png,image/webp'
+            }
             disabled={busy || !limits}
             aria-describedby={`${helpId} ${feedbackId}`}
             aria-invalid={!!uploadError && uploading !== field}
@@ -543,8 +564,9 @@ export default function AdminApp() {
             'result' in feedback &&
             feedback.result.id === reference ? (
             <p role="status" className="admin-success">
-              Uploaded — save this draft to attach the image (
-              {feedback.result.width}×{feedback.result.height}).
+              {model
+                ? 'Model uploaded. Save this draft to attach it.'
+                : `Uploaded — save this draft to attach the image (${feedback.result.width}×${feedback.result.height}).`}
             </p>
           ) : null}
         </div>
@@ -552,36 +574,203 @@ export default function AdminApp() {
           type="button"
           disabled={busy}
           onClick={() => {
-            change({ [field]: `placeholder:${artKind}` });
+            if (
+              (field === 'lodAsset' || field === 'animationAsset') &&
+              entry &&
+              'sprite' in entry &&
+              entry.model
+            )
+              change({ model: { ...entry.model, [field]: null } });
+            else change({ [field]: model ? null : `placeholder:${artKind}` });
             setArtworkFeedback((current) => ({
               ...current,
               [field]: undefined,
             }));
           }}
         >
-          Reset {label.toLowerCase()} to placeholder
+          {model
+            ? `Remove ${label.toLowerCase()} from draft`
+            : `Reset ${label.toLowerCase()} to placeholder`}
         </button>
         <small id={helpId}>
-          {limits ? (
-            <>
-              Still PNG or WebP. Input up to {displayBytes(limits.inputBytes)},{' '}
-              {limits.minSide}–{limits.maxSide} px per side, and{' '}
-              {limits.maxPixels.toLocaleString()} pixels total.
-              {field === 'icon'
-                ? ` Larger icons shrink to fit ${limits.iconSide}×${limits.iconSide} px.`
-                : ' Sprites keep their original dimensions.'}{' '}
-              Processed PNG limit{' '}
-              {displayBytes(
-                field === 'sprite'
-                  ? (limits.spriteOutputBytes ?? limits.outputBytes)
-                  : limits.outputBytes,
-              )}
-              . Publishing makes the saved artwork public.
-            </>
-          ) : (
-            'Artwork limits are unavailable. Refresh after the API is updated.'
-          )}
+          {limits &&
+            (model
+              ? `Use a Blender GLB or self-contained GLTF up to ${displayBytes(limits.inputBytes)}.`
+              : `Still PNG or WebP. Input up to ${displayBytes(limits.inputBytes)}, ${limits.minSide}–${limits.maxSide} px per side and ${limits.maxPixels.toLocaleString()} pixels total. Larger icons shrink to ${limits.iconSide}×${limits.iconSide} px. Processed PNG limit ${displayBytes(limits.outputBytes)}.`)}
         </small>
+      </fieldset>
+    );
+  }
+  function modelEditor(model: BuildingModelSettings) {
+    const update = (patch: Partial<BuildingModelSettings>) =>
+      change({ model: { ...model, ...patch } });
+    return (
+      <fieldset>
+        <legend>Model settings</legend>
+        <ModelPreview key={model.asset} model={model} onClips={setModelClips} />
+        {asset(
+          'Distance model',
+          'lodAsset',
+          model.lodAsset ?? '',
+          'building-model',
+        )}
+        {asset(
+          'Animation file',
+          'animationAsset',
+          model.animationAsset ?? '',
+          'building-animation',
+        )}
+        <Num
+          label="Model scale"
+          min={0.01}
+          max={100}
+          value={model.scale}
+          onChange={(scale) => update({ scale })}
+        />
+        {(['offset', 'rotation'] as const).map((property) =>
+          (['X', 'Y', 'Z'] as const).map((axis, index) => (
+            <Num
+              key={`${property}-${axis}`}
+              label={`Model ${property} ${axis}`}
+              min={-360}
+              max={360}
+              value={model[property][index]!}
+              onChange={(value) => {
+                const vector = [
+                  ...model[property],
+                ] as BuildingModelSettings[typeof property];
+                vector[index] = value;
+                update({ [property]: vector });
+              }}
+            />
+          )),
+        )}
+        <label>
+          <input
+            type="checkbox"
+            checked={model.alignGround}
+            onChange={(event) => update({ alignGround: event.target.checked })}
+          />
+          Align model to ground
+        </label>
+        <Field label="Embedded animation">
+          <select
+            value={model.animation}
+            onChange={(event) => update({ animation: event.target.value })}
+          >
+            <option value="">First available clip</option>
+            {Array.from(
+              new Set([...modelClips, model.animation].filter(Boolean)),
+            ).map((clip) => (
+              <option key={clip} value={clip}>
+                {clip}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Num
+          label="Animation speed"
+          min={0.1}
+          max={10}
+          value={model.animationSpeed}
+          onChange={(animationSpeed) => update({ animationSpeed })}
+        />
+        <label>
+          <input
+            type="checkbox"
+            checked={Boolean(model.collision)}
+            onChange={(event) =>
+              update({
+                collision: event.target.checked
+                  ? { center: [0, 0.5, 0], size: [1, 1, 1] }
+                  : null,
+              })
+            }
+          />
+          Custom selection bounds
+        </label>
+        {model.collision &&
+          (['center', 'size'] as const).flatMap((property) =>
+            (['X', 'Y', 'Z'] as const).map((axis, index) => (
+              <Num
+                key={`bounds-${property}-${axis}`}
+                label={`Bounds ${property} ${axis}`}
+                min={property === 'size' ? 0.01 : -360}
+                max={property === 'size' ? 100 : 360}
+                value={model.collision![property][index]!}
+                onChange={(value) => {
+                  const collision = model.collision!;
+                  const vector = [
+                    ...collision[property],
+                  ] as (typeof collision)[typeof property];
+                  vector[index] = value;
+                  update({ collision: { ...collision, [property]: vector } });
+                }}
+              />
+            )),
+          )}
+        {(model.connections ?? []).map((point, index, points) => (
+          <fieldset key={index}>
+            <legend>Connection {index + 1}</legend>
+            <Select
+              label="Connection type"
+              value={point.type}
+              choices={['water', 'oxygen', 'power']}
+              onChange={(type) =>
+                update({
+                  connections: points.map((entry, i) =>
+                    i === index
+                      ? { ...entry, type: type as typeof point.type }
+                      : entry,
+                  ),
+                })
+              }
+            />
+            {(['X', 'Y', 'Z'] as const).map((axis, coordinate) => (
+              <Num
+                key={axis}
+                label={`Connection ${axis}`}
+                min={-360}
+                max={360}
+                value={point.position[coordinate]!}
+                onChange={(value) => {
+                  const position = [...point.position] as typeof point.position;
+                  position[coordinate] = value;
+                  update({
+                    connections: points.map((entry, i) =>
+                      i === index ? { ...entry, position } : entry,
+                    ),
+                  });
+                }}
+              />
+            ))}
+            <button
+              type="button"
+              onClick={() =>
+                update({ connections: points.filter((_, i) => index !== i) })
+              }
+            >
+              Remove connection
+            </button>
+          </fieldset>
+        ))}
+        <button
+          type="button"
+          disabled={(model.connections?.length ?? 0) >= 12}
+          onClick={() =>
+            update({
+              connections: [
+                ...(model.connections ?? []),
+                {
+                  type: 'water',
+                  position: [0, 0, 0],
+                },
+              ],
+            })
+          }
+        >
+          Add connection
+        </button>
       </fieldset>
     );
   }
@@ -778,7 +967,7 @@ export default function AdminApp() {
               {layout?.footprintEditable
                 ? `Battery footprints can be 1–${maxBatteryFootprint} tiles wide and high. New colonies use the published dimensions. Existing saves keep their pinned size.`
                 : layout
-                  ? 'This building has a fixed gameplay footprint. Use Sprite alignment and Sprite scale to fit the artwork to its tiles.'
+                  ? 'This building has a fixed gameplay footprint. Use model scale and alignment to fit the geometry to its tiles.'
                   : 'Planned building geometry can be recorded in the draft.'}
             </p>
             <fieldset>
@@ -896,51 +1085,12 @@ export default function AdminApp() {
             <div className="admin-artwork">
               {asset('Building icon', 'icon', entry.icon, 'building-icon')}
               {asset(
-                'Isometric sprite',
-                'sprite',
-                entry.sprite,
-                'building-sprite',
+                'Building model',
+                'model',
+                entry.model?.asset ?? '',
+                'building-model',
               )}
-              <fieldset>
-                <legend>Sprite alignment preview</legend>
-                <SpritePreview key={entry.sprite} entry={entry} />
-                <Field label="Sprite alignment">
-                  <select
-                    value={entry.spriteAlignment ?? 'footprint-front'}
-                    onChange={(event) =>
-                      change({ spriteAlignment: event.target.value })
-                    }
-                  >
-                    <option value="footprint-front">Footprint front</option>
-                    <option value="tile-center">First tile (legacy)</option>
-                  </select>
-                </Field>
-                <small>
-                  Match the sprite's front ground corner to the dot. Start with
-                  Anchor X 0.5 and Y 1. Lower Anchor Y if there is transparent
-                  space below the sprite. Adjust scale to fit the tile grid.
-                  This preview uses the new-colony proportions.
-                </small>
-                <Num
-                  label="Sprite scale"
-                  value={entry.scale}
-                  min={0.1}
-                  max={4}
-                  onChange={(scale) => change({ scale })}
-                />
-                <Num
-                  label="Anchor X"
-                  value={entry.anchor.x}
-                  max={1}
-                  onChange={(x) => change({ anchor: { ...entry.anchor, x } })}
-                />
-                <Num
-                  label="Anchor Y"
-                  value={entry.anchor.y}
-                  max={1}
-                  onChange={(y) => change({ anchor: { ...entry.anchor, y } })}
-                />
-              </fieldset>
+              {entry.model && modelEditor(entry.model)}
             </div>
           </>
         )}
@@ -1427,8 +1577,7 @@ export default function AdminApp() {
                   Restore supported footprints and utility channels for{' '}
                   {layoutsToRepair.length}{' '}
                   {layoutsToRepair.length === 1 ? 'building' : 'buildings'}.
-                  Artwork, sprite alignment, and other draft edits stay in
-                  place.
+                  Artwork, models, and other draft edits stay in place.
                 </p>
                 <button
                   disabled={busy}

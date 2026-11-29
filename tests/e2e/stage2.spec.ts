@@ -1,7 +1,7 @@
 import { useLegacyNewGames } from '../helpers/legacyBrowser.js';
 import { legacyLandingZone as findLandingZone } from '../helpers/landing.js';
 import { expect, test, type Page } from '@playwright/test';
-import { tileToWorld } from '../../apps/web/src/iso.js';
+import { screenPoint } from '../helpers/colonyMap.js';
 test.beforeEach(async ({ page }) => {
   await useLegacyNewGames(page);
 });
@@ -24,16 +24,8 @@ async function pause(page: Page) {
   ).toHaveAttribute('aria-pressed', 'true');
 }
 async function clickTile(page: Page, x: number, y: number) {
-  const canvas = page.locator('canvas');
-  const box = await canvas.boundingBox();
-  if (!box) throw new Error('No canvas');
-  const zone = findLandingZone(1);
-  const center = tileToWorld(zone.x, zone.y);
-  const point = tileToWorld(x, y);
-  await page.mouse.click(
-    box.x + box.width / 2 + point.x - center.x,
-    box.y + box.height / 2 + point.y - center.y,
-  );
+  const point = await screenPoint(page, { x, y });
+  await page.mouse.click(point.x, point.y);
 }
 test('automatic landing, inspection, pause/speed, save/load and restart are functional', async ({
   page,

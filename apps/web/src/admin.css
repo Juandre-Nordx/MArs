@@ -174,13 +174,6 @@
     20px;
   border-radius: 5px;
 }
-.admin-sprite-preview {
-  display: block;
-  width: 100%;
-  height: 240px;
-  border: 1px dashed #75a2a8;
-  background: #172830;
-}
 .admin-error {
   white-space: pre-wrap;
   background: #542c2b;

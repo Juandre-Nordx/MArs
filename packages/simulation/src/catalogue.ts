@@ -60,10 +60,53 @@ const quantity = z.object({ resourceId: id, quantity: amount }).strict();
 export const electricitySchema = z
   .object({ quantity: amount, unit: z.enum(['kWh/tick', 'kW', 'MW']) })
   .strict();
+const modelVector = z.tuple([
+  z.number().min(-360).max(360),
+  z.number().min(-360).max(360),
+  z.number().min(-360).max(360),
+]);
+export const buildingModelSchema = z
+  .object({
+    asset: z.string().uuid(),
+    lodAsset: z.string().uuid().nullable().optional(),
+    animationAsset: z.string().uuid().nullable().optional(),
+    collision: z
+      .object({
+        center: modelVector,
+        size: z.tuple([
+          z.number().min(0.01).max(100),
+          z.number().min(0.01).max(100),
+          z.number().min(0.01).max(100),
+        ]),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    connections: z
+      .array(
+        z
+          .object({
+            type: z.enum(['water', 'oxygen', 'power']),
+            position: modelVector,
+          })
+          .strict(),
+      )
+      .max(12)
+      .optional(),
+    scale: z.number().min(0.01).max(100),
+    offset: modelVector,
+    rotation: modelVector,
+    alignGround: z.boolean(),
+    animation: z.string().max(128),
+    animationSpeed: z.number().min(0.1).max(10),
+  })
+  .strict();
+export type BuildingModelSettings = z.infer<typeof buildingModelSchema>;
 export const buildingEntrySchema = z
   .object({
     ...common,
     category: z.string().min(1).max(60),
+    model: buildingModelSchema.nullable().optional(),
     sprite: assetRefSchema,
     spriteAlignment: z.enum(['tile-center', 'footprint-front']).optional(),
     scale: z.number().min(0.1).max(4),

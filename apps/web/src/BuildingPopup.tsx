@@ -5,6 +5,7 @@ import { ProductionPanel } from './ProductionPanel';
 import { useEffect, useRef } from 'react';
 import {
   runtimeCatalogue,
+  footprintDimensions,
   resourceKeys,
   connectionTiles,
   networkFor,
@@ -59,6 +60,7 @@ export function BuildingPopup({
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => close.current?.focus({ preventScroll: true }), []);
   const definition = buildingDefinitions[building.type];
+  const footprintSize = footprintDimensions(building, colony);
   const power = networkFor(colony.networks, building.id, 'power');
   const drones = colony.industry.drones.filter(
     (d) =>
@@ -124,8 +126,8 @@ export function BuildingPopup({
         )}
         <div>
           <small>
-            Sector {building.x}, {building.y} · {definition.width}×
-            {definition.height} tiles
+            Sector {building.x}, {building.y} · {footprintSize.width}×
+            {footprintSize.height} tiles
           </small>
           <p>{entry.description || purposes[building.type]}</p>
         </div>

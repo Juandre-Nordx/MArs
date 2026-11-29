@@ -9,7 +9,7 @@ import {
   port,
   deployColony,
 } from '../../packages/simulation/src/index.js';
-import { tileToWorld } from '../../apps/web/src/iso.js';
+import { screenPoint } from '../helpers/colonyMap.js';
 test.beforeEach(async ({ page }) => {
   await useLegacyNewGames(page);
 });
@@ -20,15 +20,7 @@ async function start(page: Page) {
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
 }
 async function point(page: Page, x: number, y: number) {
-  const box = await page.locator('canvas').boundingBox();
-  if (!box) throw new Error('Missing canvas');
-  const zone = findLandingZone(1),
-    center = tileToWorld(zone.x, zone.y),
-    p = tileToWorld(x, y);
-  return {
-    x: box.x + box.width / 2 + p.x - center.x,
-    y: box.y + box.height / 2 + p.y - center.y,
-  };
+  return screenPoint(page, { x, y });
 }
 async function selectType(page: Page, name: string) {
   await page

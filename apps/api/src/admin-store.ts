@@ -25,7 +25,13 @@ const assetIds = (doc: CatalogueDocument) => [
   ...new Set(
     [
       ...doc.resources.map((r) => r.icon),
-      ...doc.buildings.flatMap((b) => [b.icon, b.sprite]),
+      ...doc.buildings.flatMap((b) => [
+        b.icon,
+        b.sprite,
+        ...(b.model ? [b.model.asset] : []),
+        ...(b.model?.lodAsset ? [b.model.lodAsset] : []),
+        ...(b.model?.animationAsset ? [b.model.animationAsset] : []),
+      ]),
     ].filter((id) => !id.startsWith('placeholder:')),
   ),
 ];
@@ -235,6 +241,13 @@ export async function draftErrors(
     ...doc.buildings.flatMap((b) => [
       { ref: b.icon, slot: 'building-icon' },
       { ref: b.sprite, slot: 'building-sprite' },
+      ...(b.model ? [{ ref: b.model.asset, slot: 'building-model' }] : []),
+      ...(b.model?.lodAsset
+        ? [{ ref: b.model.lodAsset, slot: 'building-model' }]
+        : []),
+      ...(b.model?.animationAsset
+        ? [{ ref: b.model.animationAsset, slot: 'building-animation' }]
+        : []),
     ]),
   ];
   const assets = await db.catalogueAsset.findMany({
